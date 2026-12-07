@@ -53,6 +53,11 @@ def diversify_items(
 ) -> list[RetrievedItem]:
     """Select up to ``limit`` items, capping per-document repeats before backfill.
 
+    Assumes ``items`` have already been filtered to the caller's retrieval
+    scope (license, source, metadata, and exclusions); this function performs
+    no rights or provenance filtering itself and only reorders pre-scoped
+    candidates.
+
     Pass 1 walks ``items`` in rank order and keeps at most ``max_per_document``
     chunks per ``document_id`` so one long report cannot crowd out other
     relevant papers. Items with ``document_id is None`` (such as knowledge
