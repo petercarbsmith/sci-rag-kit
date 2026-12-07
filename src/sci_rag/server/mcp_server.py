@@ -156,14 +156,8 @@ def build_mcp_server(
         the first chunks of its text. Pass ``license_classes`` to withhold
         chunk previews for documents outside that allowlist.
         """
-        document, chunks = await service.get_document(document_id, license_classes=license_classes)
-        allowed_set = (
-            {lc.strip().lower() for lc in license_classes if lc.strip()}
-            if license_classes is not None
-            else None
-        )
-        previews_restricted = (
-            allowed_set is not None and document.license_class.strip().lower() not in allowed_set
+        document, chunks, previews_restricted = await service.get_document_detail(
+            document_id, license_classes=license_classes
         )
         return {
             "id": document.id,

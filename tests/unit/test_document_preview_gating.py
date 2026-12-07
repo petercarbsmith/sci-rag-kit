@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -11,6 +12,8 @@ from fastapi.testclient import TestClient
 from sci_rag.server.app import create_app
 from sci_rag.server.mcp_server import build_mcp_server
 from sci_rag.server.service import RagService
+
+_SENTINEL_TEXT = "CONFIDENTIAL_BODY_SENTINEL_9482"
 
 
 class _FakeResult:
@@ -40,7 +43,7 @@ class _FakeSession:
         return _FakeResult(self._chunks.get(self._last_doc_id or "", []))
 
 
-def _make_doc(doc_id: str, license_class: str) -> Any:
+def _make_doc(doc_id: str, license_class: str | None) -> Any:
     return SimpleNamespace(
         id=doc_id,
         title=f"Doc {doc_id}",
@@ -64,15 +67,20 @@ def _make_chunk(doc_id: str) -> Any:
         chunk_index=0,
         section_path="1. Introduction",
         is_table=False,
-        content="Confidential or public excerpt text from the document body.",
+        content=f"Excerpt for {doc_id}: {_SENTINEL_TEXT}",
     )
 
 
 def _build_service() -> tuple[RagService, _FakeSession]:
     docs = {
         "pub-1": _make_doc("pub-1", "public"),
+        "open-1": _make_doc("open-1", "open_commercial"),
         "res-1": _make_doc("res-1", "restricted"),
         "unk-1": _make_doc("unk-1", "unknown"),
+        "empty-1": _make_doc("empty-1", ""),
+        "none-1": _make_doc("none-1", None),
+        "cased-1": _make_doc("cased-1", "Public"),
+        "padded-1": _make_doc("padded-1", "  Public "),
     }
     chunks = {k: [_make_chunk(k)] for k in docs}
     fake_session = _FakeSession(docs, chunks)
@@ -94,64 +102,107 @@ def _build_service() -> tuple[RagService, _FakeSession]:
 
 
 @pytest.mark.asyncio
-async def test_service_get_document_gates_previews_by_license_class() -> None:
+@pytest.mark.parametrize(
+    ("doc_id", "allowlist", "expected_restricted"),
+    [
+        ("pub-1", ["public", "open_commercial"], False),
+        ("open-1", ["public", "open_commercial"], False),
+        ("res-1", ["public", "open_commercial"], True),
+        ("unk-1", ["public", "open_commercial"], True),
+        ("empty-1", ["public"], True),
+        ("none-1", ["public"], True),
+        # Exact-match parity with ScopeFilter: case or whitespace differences fail closed.
+        ("cased-1", ["public"], True),
+        ("padded-1", ["public"], True),
+        ("pub-1", ["Public"], True),
+        # Empty or whitespace-only allowlists fail closed.
+        ("pub-1", [], True),
+        ("pub-1", ["  "], True),
+        # Omitted allowlist preserves backward-compatible open default.
+        ("res-1", None, False),
+        ("none-1", None, False),
+    ],
+)
+async def test_service_and_mcp_preview_gating_parity(
+    doc_id: str,
+    allowlist: list[str] | None,
+    expected_restricted: bool,
+) -> None:
     service, fake_session = _build_service()
 
-    doc, chunks = await service.get_document("res-1", license_classes=["public", "open_commercial"])
-    assert doc.id == "res-1"
-    assert chunks == []
-    assert fake_session.chunk_queries == 0
+    doc, chunks, restricted = await service.get_document_detail(doc_id, license_classes=allowlist)
+    assert doc.id == doc_id
+    assert restricted is expected_restricted
+    if expected_restricted:
+        assert chunks == []
+        assert fake_session.chunk_queries == 0
+    else:
+        assert len(chunks) == 1
+        assert fake_session.chunk_queries == 1
 
-    doc_pub, chunks_pub = await service.get_document(
-        "pub-1", license_classes=["public", "open_commercial"]
-    )
-    assert doc_pub.id == "pub-1"
-    assert len(chunks_pub) == 1
-    assert fake_session.chunk_queries == 1
+    # Backward-compatible 2-tuple wrapper stays in sync.
+    _, compat_chunks = await service.get_document(doc_id, license_classes=allowlist)
+    assert len(compat_chunks) == (0 if expected_restricted else 1)
 
-    # Explicitly empty allowlist fails closed.
-    _, chunks_empty = await service.get_document("pub-1", license_classes=[])
-    assert chunks_empty == []
+    # MCP parity.
+    _mcp, tools = build_mcp_server(service)
+    mcp_payload = await tools["get_document"](doc_id, license_classes=allowlist)
+    assert mcp_payload["previews_restricted"] is expected_restricted
+    if expected_restricted:
+        assert mcp_payload["chunks"] == []
+        assert _SENTINEL_TEXT not in json.dumps(mcp_payload)
+    else:
+        assert len(mcp_payload["chunks"]) == 1
 
 
 @pytest.mark.asyncio
-async def test_rest_and_mcp_get_document_enforce_preview_gating_parity() -> None:
+@pytest.mark.parametrize(
+    ("doc_id", "query_string", "expected_restricted"),
+    [
+        ("pub-1", "", False),
+        ("res-1", "", False),
+        ("pub-1", "?license_classes=public,open_commercial", False),
+        ("open-1", "?license_classes=public&license_classes=open_commercial", False),
+        ("res-1", "?license_classes=public,open_commercial", True),
+        ("unk-1", "?license_classes=public,open_commercial", True),
+        ("empty-1", "?license_classes=public", True),
+        # Exact-match parity with ScopeFilter.
+        ("pub-1", "?license_classes=Public", True),
+        ("cased-1", "?license_classes=public", True),
+        # Empty, comma-only, and whitespace-only query values fail closed.
+        ("pub-1", "?license_classes=", True),
+        ("pub-1", "?license_classes=,", True),
+        ("pub-1", "?license_classes=%20", True),
+    ],
+)
+async def test_rest_get_document_preview_gating_variants(
+    doc_id: str,
+    query_string: str,
+    expected_restricted: bool,
+) -> None:
+    service, fake_session = _build_service()
+    app = create_app(service=service)
+    client = TestClient(app)
+
+    response = client.get(f"/v1/documents/{doc_id}{query_string}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["previews_restricted"] is expected_restricted
+    if expected_restricted:
+        assert body["chunks"] == []
+        assert _SENTINEL_TEXT not in response.text
+        assert fake_session.chunk_queries == 0
+    else:
+        assert len(body["chunks"]) == 1
+        assert fake_session.chunk_queries == 1
+
+
+@pytest.mark.asyncio
+async def test_rest_get_document_404_with_license_classes() -> None:
     service, _ = _build_service()
     app = create_app(service=service)
     client = TestClient(app)
 
-    # REST: comma-separated allowlist withholds restricted preview and flags previews_restricted
-    r_res = client.get("/v1/documents/res-1?license_classes=public,open_commercial")
-    assert r_res.status_code == 200
-    body_res = r_res.json()
-    assert body_res["chunks"] == []
-    assert body_res["previews_restricted"] is True
-
-    # REST: public document within allowlist returns preview (case-insensitive)
-    r_pub = client.get("/v1/documents/pub-1?license_classes=Public,open_commercial")
-    assert r_pub.status_code == 200
-    body_pub = r_pub.json()
-    assert len(body_pub["chunks"]) == 1
-    assert body_pub["previews_restricted"] is False
-
-    # REST: empty license_classes fails closed (withholds even public previews)
-    r_empty = client.get("/v1/documents/pub-1?license_classes=")
-    assert r_empty.status_code == 200
-    assert r_empty.json()["chunks"] == []
-    assert r_empty.json()["previews_restricted"] is True
-
-    # REST: omitted license_classes preserves backward-compatible open default
-    r_open = client.get("/v1/documents/res-1")
-    assert r_open.status_code == 200
-    assert len(r_open.json()["chunks"]) == 1
-    assert r_open.json()["previews_restricted"] is False
-
-    # MCP parity
-    _mcp, tools = build_mcp_server(service)
-    mcp_res = await tools["get_document"]("res-1", license_classes=["public", "open_commercial"])
-    assert mcp_res["chunks"] == []
-    assert mcp_res["previews_restricted"] is True
-
-    mcp_pub = await tools["get_document"]("pub-1", license_classes=["Public", "open_commercial"])
-    assert len(mcp_pub["chunks"]) == 1
-    assert mcp_pub["previews_restricted"] is False
+    response = client.get("/v1/documents/does-not-exist?license_classes=public")
+    assert response.status_code == 404
+    assert response.json()["code"] == "document_not_found"

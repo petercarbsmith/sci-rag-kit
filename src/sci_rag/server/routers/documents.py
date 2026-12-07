@@ -67,7 +67,11 @@ async def get_document(
     license_classes: Annotated[
         list[str] | None,
         Query(
-            description="Optional license allowlist; chunk previews are withheld when outside it.",
+            description=(
+                "Optional exact-match license allowlist (repeatable or comma-separated); "
+                "chunk previews are withheld when the document's license_class is outside it, "
+                "and an empty value (?license_classes=) fails closed."
+            ),
         ),
     ] = None,
     auth: AuthContext = require_scopes("corpus:read"),
@@ -75,15 +79,9 @@ async def get_document(
     service: RagService = request.app.state.service
     allowed: list[str] | None = None
     if license_classes is not None:
-        allowed = [
-            part.strip().lower()
-            for item in license_classes
-            for part in item.split(",")
-            if part.strip()
-        ]
-    document, chunks = await service.get_document(document_id, license_classes=allowed)
-    previews_restricted = allowed is not None and document.license_class.strip().lower() not in set(
-        allowed
+        allowed = [part for item in license_classes for part in item.split(",") if part]
+    document, chunks, previews_restricted = await service.get_document_detail(
+        document_id, license_classes=allowed
     )
     return DocumentDetail(
         **_summary(document).model_dump(),
