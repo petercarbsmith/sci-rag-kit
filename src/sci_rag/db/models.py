@@ -67,7 +67,7 @@ class Document(Base):
     # A first-class column rather than a key in ``extra``: journal is a
     # retrieval filter, and filters belong in indexed columns, not JSONB.
     journal: Mapped[str | None] = mapped_column(Text)
-    # First-class corpus theme (e.g. "feedstock_supply", "policy_markets_infra").
+    # First-class corpus theme (e.g. "methods", "policy").
     theme: Mapped[str | None] = mapped_column(Text)
     formatted_citation: Mapped[str | None] = mapped_column(Text)
 

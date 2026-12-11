@@ -94,7 +94,7 @@ def test_manifest_and_domain_themes(tmp_path: Path) -> None:
     assert "theme 'alpha'" in dup_check.detail
 
     doc = tmp_path / "paper.txt"
-    doc.write_text("almond shells")
+    doc.write_text("sample document body")
     manifest = tmp_path / "corpus.jsonl"
     manifest.write_text(
         json.dumps({"path": "paper.txt", "license_class": "public", "theme": "  alpha  "})
