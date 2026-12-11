@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import aliased
 
@@ -21,11 +22,14 @@ from sci_rag.db.models import (
     Chunk,
     Document,
     DocumentCitation,
+    DocumentFigure,
     KgCommunity,
     KgEntity,
     KgRelationship,
 )
+from sci_rag.ingest.image_store import ImageStore, get_image_store
 from sci_rag.retrieve import RetrievalResult, RetrievalScope, Retriever
+from sci_rag.retrieve.types import scope_conditions
 from sci_rag.server.errors import ApiError
 
 
@@ -88,6 +92,15 @@ class RagService:
             exclude_retracted=exclude_retracted,
         )
 
+    def figures_allowed_for(self, license_classes: list[str] | None) -> bool:
+        """Whether raw figure PNGs and ``image_url`` links may be served to this caller.
+
+        When ``allow_external_figures`` is ``False`` (the default), callers
+        restricted to a ``license_classes`` allowlist do not receive raw figure
+        bitmaps or ``image_url`` links.
+        """
+        return self.settings.allow_external_figures or license_classes is None
+
     async def retrieve(
         self,
         query: str,
@@ -106,7 +119,7 @@ class RagService:
         include_hyde: bool | None = None,
         include_rerank: bool | None = None,
     ) -> RetrievalResult:
-        return await self.retriever.retrieve(
+        result = await self.retriever.retrieve(
             query,
             profile=profile,
             limit=top_k,
@@ -124,6 +137,10 @@ class RagService:
             include_hyde=include_hyde,
             include_rerank=include_rerank,
         )
+        if not self.figures_allowed_for(license_classes):
+            for item in result.items:
+                item.image_uri = None
+        return result
 
     def answer_stream(
         self,
@@ -142,7 +159,7 @@ class RagService:
         api_key_override: str | None = None,
         include_compression: bool | None = None,
     ) -> AsyncIterator[AnswerEvent]:
-        return self.engine.answer_stream(
+        stream = self.engine.answer_stream(
             query,
             profile=profile,
             limit=top_k,
@@ -160,6 +177,21 @@ class RagService:
             api_key_override=api_key_override,
             include_compression=include_compression,
         )
+        if self.figures_allowed_for(license_classes):
+            return stream
+
+        async def _strip_external_figure_urls() -> AsyncIterator[AnswerEvent]:
+            async for event in stream:
+                if event.type == "citations":
+                    for citation in event.data.get("citations", []):
+                        if isinstance(citation, dict) and "image_url" in citation:
+                            citation["image_url"] = None
+                    for src in event.data.get("_sources", []):
+                        if hasattr(src, "image_uri"):
+                            src.image_uri = None
+                yield event
+
+        return _strip_external_figure_urls()
 
     async def list_documents(
         self,
@@ -214,6 +246,42 @@ class RagService:
                 .all()
             )
         return document, list(chunks)
+
+    async def get_figure_image(
+        self,
+        figure_id: str,
+        *,
+        license_classes: list[str] | None = None,
+    ) -> bytes:
+        """Fetch raw PNG bytes for a figure, enforcing license scope before reading storage."""
+        if not self.figures_allowed_for(license_classes):
+            raise ApiError(404, "figure_not_found", "No such figure", figure_id)
+        scope = self.scope_from(license_classes)
+        if scope is not None and scope.denies_all():
+            raise ApiError(404, "figure_not_found", "No such figure", figure_id)
+        conditions: list[ColumnElement[bool]] = [DocumentFigure.id == figure_id]
+        if scope is not None:
+            conditions.extend(scope_conditions(scope))
+        async with self.session_factory() as session:
+            row = (
+                await session.execute(
+                    select(DocumentFigure)
+                    .join(Document, Document.id == DocumentFigure.document_id)
+                    .where(*conditions)
+                )
+            ).scalar_one_or_none()
+        if row is None or not row.image_uri:
+            raise ApiError(404, "figure_not_found", "No such figure", figure_id)
+        store: ImageStore = getattr(self, "_image_store", None) or get_image_store(self.settings)
+        self._image_store = store
+        try:
+            return await store.get_figure_bytes(row.image_uri)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ApiError(404, "figure_not_found", "No such figure", figure_id) from exc
+        except httpx.HTTPError as exc:
+            raise ApiError(
+                502, "figure_storage_error", "Failed to fetch figure image", figure_id
+            ) from exc
 
     async def get_citations(self, document_id: str) -> dict[str, Any]:
         """Return resolved and unresolved references in both directions."""
