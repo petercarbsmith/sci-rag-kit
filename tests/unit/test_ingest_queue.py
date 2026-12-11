@@ -56,57 +56,57 @@ class _FakeJsonClient:
 
 
 def test_readable_filename_and_surname_slug() -> None:
-    assert _surname_slug("D.J. Muth Jr.") == "muth"
+    assert _surname_slug("D.J. Vance Jr.") == "vance"
     assert _surname_slug("Smith J") == "smith"
-    assert _surname_slug("Pedro Verdía Barbará") == "barbara"
+    assert _surname_slug("Elena García López") == "lopez"
     assert _surname_slug("山田太郎") == "author"
 
     name = readable_filename(
-        title="Sustainable Pretreatment of Lignocellulosic Biomass",
-        authors=["D.J. Muth Jr.", "Jane Doe"],
+        title="Catalytic Synthesis of Mesoporous Silica Membranes",
+        authors=["D.J. Vance Jr.", "Jane Doe"],
         year=2013,
         sha256="abcdef123456",
         suffix=".pdf",
         is_supplemental=False,
     )
-    assert name == "2013_muth_sustainable_pretreatment_lignocellulosic_biomass_abcdef.pdf"
+    assert name == "2013_vance_catalytic_synthesis_mesoporous_silica_membranes_abcdef.pdf"
 
     si_name = readable_filename(
-        title="Temporal and geographic drivers of biomass residues in California",
-        authors=["Hanna Marie Breunig"],
+        title="Temporal and geographic drivers of coastal sediment transport",
+        authors=["Jordan Avery Patel"],
         year=2018,
         sha256="998877665544",
         suffix=".pdf",
         is_supplemental=True,
     )
-    assert si_name == "2018_breunig_temporal_geographic_drivers_biomass_residues_si_998877.pdf"
+    assert si_name == "2018_patel_temporal_geographic_drivers_coastal_sediment_si_998877.pdf"
 
 
 def test_extract_frontmatter_doi_parentheses_si_and_banners(tmp_path: Path) -> None:
-    # Balanced parentheses in Elsevier-style DOIs must survive extraction.
-    paren_doc = tmp_path / "elsevier.md"
+    # Balanced parentheses in publisher-style DOIs must survive extraction.
+    paren_doc = tmp_path / "paren_doi.md"
     paren_doc.write_text(
-        "Environmental Science & Technology pubs.acs.org/est\n"
-        "Accessibility of lignin during pretreatment\n"
-        "DOI: 10.1016/S0960-8524(99)00001-X.\n"
+        "Journal of Analytical Science pubs.acs.org/jas\n"
+        "Accessibility of nanopores during thermal annealing\n"
+        "DOI: 10.1000/S0960-8524(99)00001-X.\n"
         "See Supporting Information for additional tables.\n",
         encoding="utf-8",
     )
     fm = extract_frontmatter(paren_doc)
-    assert fm.doi == "10.1016/S0960-8524(99)00001-X"
-    assert fm.title == "Accessibility of lignin during pretreatment"
+    assert fm.doi == "10.1000/S0960-8524(99)00001-X"
+    assert fm.title == "Accessibility of nanopores during thermal annealing"
     # Primary article mentioning "Supporting Information" in body is NOT an SI file.
     assert fm.is_supplemental is False
 
     # S100 title is not dropped by noise filter.
     s100_doc = tmp_path / "s100.md"
-    s100_doc.write_text("S100 proteins in agricultural soils\n", encoding="utf-8")
-    assert extract_frontmatter(s100_doc).title == "S100 proteins in agricultural soils"
+    s100_doc.write_text("S100 proteins in marine sediments\n", encoding="utf-8")
+    assert extract_frontmatter(s100_doc).title == "S100 proteins in marine sediments"
 
     # SI file with a bare reference DOI does NOT grab the cited paper's DOI.
     si_doc = tmp_path / "paper_si.md"
     si_doc.write_text(
-        "Supporting Information: Biomass Residue Inventory\n"
+        "Supporting Information: Coastal Sediment Inventory\n"
         "References: 1. Smith et al. 10.1000/cited-ref-only\n",
         encoding="utf-8",
     )
@@ -120,50 +120,50 @@ def test_extract_frontmatter_reads_pdf_metadata_without_splitting_last_first(
 ) -> None:
     pdf = _write_minimal_pdf(
         tmp_path / "paper.pdf",
-        title="Ionic Liquids for Biorefineries",
+        title="Electrochemical Kinetics of Solid Electrolytes",
         author="Smith, John; Doe, Jane",
     )
     fm = extract_frontmatter(pdf)
-    assert fm.title == "Ionic Liquids for Biorefineries"
+    assert fm.title == "Electrochemical Kinetics of Solid Electrolytes"
     assert fm.authors == ["Smith, John", "Doe, Jane"]
     assert fm.is_supplemental is False
 
 
 @pytest.mark.asyncio
 async def test_queue_add_enriches_and_keeps_rights_fail_closed(tmp_path: Path) -> None:
-    paper = tmp_path / "cr4c00754.md"
+    paper = tmp_path / "review_2025.md"
     paper.write_text(
-        "Recent Advances in Ionic Liquids for Lignocellulosic Biorefineries\n"
-        "https://doi.org/10.1021/acs.chemrev.4c00754\n"
+        "Recent Advances in Polymer Membranes for Gas Separation\n"
+        "https://doi.org/10.1000/chem.2025.001\n"
         "Creative Commons CC-BY 4.0\n",
         encoding="utf-8",
     )
-    si_file = tmp_path / "Breunig_Supplemental.md"
+    si_file = tmp_path / "Patel_Supplemental.md"
     si_file.write_text(
-        "Supporting Information: Temporal and geographic drivers of biomass residues in California\n"
-        "Hanna Marie Breunig, Corinne D. Scown\n",
+        "Supporting Information: Temporal and geographic drivers of coastal sediment transport\n"
+        "Jordan Avery Patel, Morgan R. Chen\n",
         encoding="utf-8",
     )
 
     client = _FakeJsonClient(
         {
-            "api.crossref.org/works/10.1021%2Facs.chemrev.4c00754": {
+            "api.crossref.org/works/10.1000%2Fchem.2025.001": {
                 "message": {
-                    "title": ["Recent Advances in the Use of Ionic Liquids"],
-                    "author": [{"given": "Pedro", "family": "Verdía Barbará"}],
+                    "title": ["Recent Advances in Polymer Membranes"],
+                    "author": [{"given": "Elena", "family": "García López"}],
                     "published-print": {"date-parts": [[2025]]},
-                    "container-title": ["Chemical Reviews"],
+                    "container-title": ["Journal of Membrane Science"],
                 }
             },
             "api.openalex.org/works": {
                 "results": [
                     {
-                        "doi": "https://doi.org/10.1016/j.resconrec.2018.08.022",
-                        "title": "Temporal and geographic drivers of biomass residues in California",
+                        "doi": "https://doi.org/10.1000/sediment.2018.002",
+                        "title": "Temporal and geographic drivers of coastal sediment transport",
                         "publication_year": 2018,
-                        "authorships": [{"author": {"display_name": "Hanna Marie Breunig"}}],
+                        "authorships": [{"author": {"display_name": "Jordan Avery Patel"}}],
                         "primary_location": {
-                            "source": {"display_name": "Resources, Conservation and Recycling"}
+                            "source": {"display_name": "Journal of Coastal Dynamics"}
                         },
                     }
                 ]
@@ -188,10 +188,10 @@ async def test_queue_add_enriches_and_keeps_rights_fail_closed(tmp_path: Path) -
     entries = queue_list(queue_dir)
     assert len(entries) == 2
     assert all(e.license_class == "unknown" for e in entries)
-    assert entries[0].doi == "10.1021/acs.chemrev.4c00754"
+    assert entries[0].doi == "10.1000/chem.2025.001"
     assert entries[0].year == 2025
     assert entries[0].license_source is not None
-    assert entries[1].doi == "10.1016/j.resconrec.2018.08.022"
+    assert entries[1].doi == "10.1000/sediment.2018.002"
     assert entries[1].title is not None
     assert entries[1].title.endswith("(Supplementary Information)")
 
@@ -211,7 +211,7 @@ async def test_queue_add_rejects_multi_file_doi_and_dedupes_against_corpus_hashe
     tmp_path: Path,
 ) -> None:
     doc1 = tmp_path / "nodoi_a.md"
-    doc1.write_text("County Crop Report Without DOI\n", encoding="utf-8")
+    doc1.write_text("Regional Survey Report Without DOI\n", encoding="utf-8")
     doc2 = tmp_path / "nodoi_b.md"
     doc2.write_text("Another Report Without DOI\n", encoding="utf-8")
 
@@ -251,10 +251,10 @@ async def test_queue_add_rejects_multi_file_doi_and_dedupes_against_corpus_hashe
 @pytest.mark.asyncio
 async def test_queue_allows_si_when_parent_doi_exists_in_corpus(tmp_path: Path) -> None:
     parent = tmp_path / "parent.md"
-    parent.write_text("Main paper\nDOI: 10.1016/j.resconrec.2018.08.022\n", encoding="utf-8")
+    parent.write_text("Main paper\nDOI: 10.1000/sediment.2018.002\n", encoding="utf-8")
     si_file = tmp_path / "si.md"
     si_file.write_text(
-        "Supporting Information: Main paper\nDOI: 10.1016/j.resconrec.2018.08.022\n",
+        "Supporting Information: Main paper\nDOI: 10.1000/sediment.2018.002\n",
         encoding="utf-8",
     )
 
@@ -278,9 +278,9 @@ async def test_queue_flush_preserves_comments_dedupes_and_handles_partial_copy_f
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     doc1 = tmp_path / "doc1.md"
-    doc1.write_text("First paper on biomass logistics\nDOI: 10.1000/one\n", encoding="utf-8")
+    doc1.write_text("First paper on acoustic telemetry\nDOI: 10.1000/one\n", encoding="utf-8")
     doc2 = tmp_path / "doc2.md"
-    doc2.write_text("Second paper on pyrolysis\nDOI: 10.1000/two\n", encoding="utf-8")
+    doc2.write_text("Second paper on spectroscopy\nDOI: 10.1000/two\n", encoding="utf-8")
     doc_dup = tmp_path / "doc_dup.md"
     doc_dup.write_text(
         "Duplicate of existing corpus DOI\nDOI: 10.1000/existing\n", encoding="utf-8"
@@ -314,7 +314,7 @@ async def test_queue_flush_preserves_comments_dedupes_and_handles_partial_copy_f
     real_copy2 = shutil.copy2
 
     def flaky_copy2(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
-        if "pyrolysis" in str(src):
+        if "spectroscopy" in str(src):
             raise OSError("simulated disk error")
         return real_copy2(src, dst, *args, **kwargs)
 
@@ -386,7 +386,7 @@ def test_cli_queue_flush_ingest_only_passes_promoted_batch_and_runs_graph(
     )
 
     new_doc = tmp_path / "new.md"
-    new_doc.write_text("Cellulose Pretreatment\nDOI: 10.1000/cli-batch\n", encoding="utf-8")
+    new_doc.write_text("Membrane Transport Kinetics\nDOI: 10.1000/cli-batch\n", encoding="utf-8")
 
     res_add = runner.invoke(
         app,
