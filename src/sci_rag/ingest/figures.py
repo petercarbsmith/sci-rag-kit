@@ -28,6 +28,8 @@ IMAGE_PLACEHOLDER = "<!-- image -->"
 
 # Minimum pixel dimension on BOTH axes to keep an extracted image (filters logos/icons/rules).
 MIN_FIGURE_DIMENSION = 100
+# Upper bound on pixel count before pure-Python SMask compositing to guard CPU/memory.
+MAX_FIGURE_PIXELS = 25_000_000
 
 _FIG_NUM_PAT = r"(?:[A-Za-z]?\d+(?:[\-\.]\d+)*[A-Za-z]?|[IVX]+)"
 
@@ -272,7 +274,8 @@ def build_docling_converter(*, extract_figures: bool = False) -> Any:
                 InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
             }
         )
-    except Exception:
+    except Exception as exc:
+        log.warning("docling_picture_options_fallback", error=f"{type(exc).__name__}: {exc}")
         return DocumentConverter()
 
 
@@ -402,6 +405,8 @@ def _extract_pypdf_xobject_figures(
                 png_bytes = raw_bytes
             elif w * h > 0 and len(raw_bytes) in (w * h, w * h * 3, w * h * 4):
                 channels = len(raw_bytes) // (w * h)
+                if w * h > MAX_FIGURE_PIXELS:
+                    continue
                 if channels == 3 and "/SMask" in obj:
                     try:
                         smask_ref = obj.get("/SMask")

@@ -48,6 +48,7 @@ class RagService:
         )
         self.session_factory = self.retriever.session_factory or get_session_factory()
         self.domain = self.retriever.domain
+        self._image_store: ImageStore | None = None
 
     @staticmethod
     def scope_from(
@@ -186,9 +187,6 @@ class RagService:
                     for citation in event.data.get("citations", []):
                         if isinstance(citation, dict) and "image_url" in citation:
                             citation["image_url"] = None
-                    for src in event.data.get("_sources", []):
-                        if hasattr(src, "image_uri"):
-                            src.image_uri = None
                 yield event
 
         return _strip_external_figure_urls()
@@ -272,8 +270,9 @@ class RagService:
             ).scalar_one_or_none()
         if row is None or not row.image_uri:
             raise ApiError(404, "figure_not_found", "No such figure", figure_id)
-        store: ImageStore = getattr(self, "_image_store", None) or get_image_store(self.settings)
-        self._image_store = store
+        if self._image_store is None:
+            self._image_store = get_image_store(self.settings)
+        store = self._image_store
         try:
             return await store.get_figure_bytes(row.image_uri)
         except (FileNotFoundError, ValueError) as exc:

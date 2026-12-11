@@ -201,10 +201,8 @@ async def _ingest_one(
                                 )
                             )
                             backfill_records.append((chunk_id, draft))
-                        uploaded_uris.extend(
-                            await _persist_figure_records(
-                                session, existing_doc.id, backfill_records, store
-                            )
+                        await _persist_figure_records(
+                            session, existing_doc.id, backfill_records, store, uploaded_uris
                         )
                         existing_doc.chunk_count = int(existing_doc.chunk_count or 0) + len(
                             figure_drafts
@@ -269,8 +267,8 @@ async def _ingest_one(
                     figure_records.append((chunk_id, draft))
 
             if figure_records:
-                uploaded_uris.extend(
-                    await _persist_figure_records(session, document.id, figure_records, store)
+                await _persist_figure_records(
+                    session, document.id, figure_records, store, uploaded_uris
                 )
             document_id = document.id
     except IntegrityError:
@@ -305,9 +303,9 @@ async def _persist_figure_records(
     document_id: str,
     records: list[tuple[str, ChunkDraft]],
     store: ImageStore,
-) -> list[str]:
+    uploaded_uris: list[str],
+) -> None:
     await session.flush()
-    uploaded: list[str] = []
     for fig_idx, (chunk_id, draft) in enumerate(records):
         fig = draft.figure
         if fig is None:
@@ -315,7 +313,7 @@ async def _persist_figure_records(
         image_uri: str | None = None
         if fig.png_bytes:
             image_uri = await store.put_figure(document_id, fig_idx, fig.png_bytes)
-            uploaded.append(image_uri)
+            uploaded_uris.append(image_uri)
         bbox_dict: dict[str, float] | None = None
         if fig.bbox is not None and len(fig.bbox) == 4:
             bbox_dict = {
@@ -339,4 +337,3 @@ async def _persist_figure_records(
                 height=fig.height or None,
             )
         )
-    return uploaded

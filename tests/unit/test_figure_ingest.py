@@ -23,13 +23,13 @@ from sci_rag.ingest.parsers import (
 
 
 def test_caption_detection_and_label_extraction() -> None:
-    assert looks_like_figure_caption("Figure 1: Feedstock moisture distribution.")
+    assert looks_like_figure_caption("Figure 1: Sample moisture distribution.")
     assert looks_like_figure_caption("Fig. 2a. Pyrolysis yield curve across temperatures.")
     assert looks_like_figure_caption("Scheme 3 - Catalytic upgrading pathway")
     assert not looks_like_figure_caption("Figure 1 shows that moisture drops rapidly in summer.")
     assert not looks_like_figure_caption("Normal prose paragraph without a figure header.")
 
-    assert extract_figure_label("Figure 1: Feedstock moisture distribution.") == "Figure 1"
+    assert extract_figure_label("Figure 1: Sample moisture distribution.") == "Figure 1"
     assert extract_figure_label("Fig. 2a. Pyrolysis yield curve.") == "Figure 2a"
     assert extract_figure_label("Scheme 3: Upgrading") == "Scheme 3"
     assert extract_figure_label("No label here") is None
@@ -196,13 +196,11 @@ def test_chapter_numbered_and_multi_figure_captions_and_page_matching() -> None:
     from sci_rag.ingest.chunker import chunk_document
     from sci_rag.ingest.parsers import ParsedDocument
 
-    assert looks_like_figure_caption("Figure 1-1. Almond Harvest by anatomical fraction.")
+    assert looks_like_figure_caption("Figure 1-1. Sample Yield by fraction.")
     assert looks_like_figure_caption(
         "Figure 2-3, Figure 2-4, Figure 2-5. Illustration of material flows."
     )
-    assert (
-        extract_figure_label("Figure 1-1. Almond Harvest by anatomical fraction.") == "Figure 1-1"
-    )
+    assert extract_figure_label("Figure 1-1. Sample Yield by fraction.") == "Figure 1-1"
     assert (
         extract_figure_label("Figure 2-3, Figure 2-4, Figure 2-5. Illustration of material flows.")
         == "Figure 2-3"
@@ -211,11 +209,11 @@ def test_chapter_numbered_and_multi_figure_captions_and_page_matching() -> None:
     cover_png = encode_rgb_png(120, 100, b"\x01\x01\x01" * (120 * 100))
     fig_png = encode_rgb_png(140, 110, b"\x22\x44\x88" * (140 * 110))
     doc = ParsedDocument(
-        title="Biomass Report",
+        title="Regional Report",
         raw_text=(
             "Cover Page\n\n\f\n\n"
-            "As shown in Figure 1-1, almond hulls account for half of the harvest.\n\n"
-            "Figure 1-1. Almond Harvest by anatomical fraction based on county data."
+            "As shown in Figure 1-1, fraction A accounts for half of the total.\n\n"
+            "Figure 1-1. Sample Yield by fraction based on regional data."
         ),
         blocks=None,
         page_count=2,
@@ -245,7 +243,7 @@ def test_chapter_numbered_and_multi_figure_captions_and_page_matching() -> None:
     # Matches the Page 2 chart image rather than the Page 1 cover image
     assert fig_drafts[0].figure.page_number == 2
     assert fig_drafts[0].figure.png_bytes == fig_png
-    assert any("almond hulls account for half" in m for m in fig_drafts[0].figure.mention_snippets)
+    assert any("fraction A accounts for half" in m for m in fig_drafts[0].figure.mention_snippets)
 
 
 @pytest.mark.asyncio
@@ -287,15 +285,15 @@ def test_figure_regex_no_backtracking_and_strict_mentions() -> None:
     assert (time.monotonic() - t0) < 0.05
 
     # Prose sentences starting with Figure N + capitalized noun are not captions.
-    assert not looks_like_figure_caption("Figure 1 California almond acreage grew steadily.")
+    assert not looks_like_figure_caption("Figure 1 Regional yield grew steadily.")
     assert not looks_like_figure_caption("Fig. 2 LCA results show lower emissions.")
 
     # Mentions respect kind and do not match sub-numbered figures like 1-1 or 1.2.
     prose = [
         "Scheme 1 illustrates the catalyst regeneration loop.",
-        "As shown in Figure 1-1, orchard residues peak in winter.",
+        "As shown in Figure 1-1, sample output peaks in winter.",
         "Data in Figure 1.2 summarize regional transport costs.",
-        "In Figure 1, total California biomass exceeds 70 million dry tons.",
+        "In Figure 1, total measured mass exceeds 70 million tons.",
     ]
     mentions = find_figure_mentions("Figure 1", prose)
     assert len(mentions) == 1

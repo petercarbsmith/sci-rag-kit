@@ -202,7 +202,7 @@ resource "google_storage_bucket" "corpus" {
 
 resource "google_storage_bucket_iam_member" "corpus_access" {
   bucket = google_storage_bucket.corpus.name
-  role   = "roles/storage.objectViewer"
+  role   = "roles/storage.objectUser"
   member = "serviceAccount:${google_service_account.runtime.email}"
 }
 

@@ -162,6 +162,10 @@ class GcsImageStore:
             raise ValueError(
                 f"Figure URI bucket {bucket!r} does not match configured bucket {self.bucket!r}"
             )
+        if self.prefix and not object_name.startswith(f"{self.prefix}/"):
+            raise ValueError(
+                f"Figure URI object {object_name!r} is outside configured prefix {self.prefix!r}"
+            )
         return object_name
 
     async def put_figure(self, document_id: str, figure_index: int, png_bytes: bytes) -> str:

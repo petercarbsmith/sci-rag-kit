@@ -100,11 +100,6 @@ def build_mcp_server(
                     "figure_id": item.figure_id,
                     "figure_label": item.figure_label,
                     "page_number": item.page_number,
-                    "image_url": (
-                        f"/v1/figures/{item.figure_id}/image"
-                        if item.figure_id and item.image_uri
-                        else None
-                    ),
                 }
                 for item in result.items
             ],

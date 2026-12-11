@@ -40,9 +40,6 @@ def upgrade() -> None:
         "CREATE INDEX IF NOT EXISTS ix_document_figures_document_id "
         "ON document_figures (document_id)"
     )
-    op.execute(
-        "CREATE INDEX IF NOT EXISTS ix_document_figures_chunk_id ON document_figures (chunk_id)"
-    )
 
 
 def downgrade() -> None:
