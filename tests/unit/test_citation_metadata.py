@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
-from sci_rag.answer.generator import _citation_excerpt
-from sci_rag.retrieve.types import RetrievedItem
-from sci_rag.server.schemas import CitationModel
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from sci_rag.answer.generator import AnswerEngine, _citation_excerpt, _public_source_ref
+from sci_rag.config import Settings
+from sci_rag.domain import load_domain
+from sci_rag.retrieve.types import RetrievalResult, RetrievedItem
 
 
 def test_citation_excerpt_gates_by_license_class() -> None:
@@ -15,8 +21,8 @@ def test_citation_excerpt_gates_by_license_class() -> None:
     )
     assert _citation_excerpt(text, "open_commercial") is not None
     assert _citation_excerpt(text, "open_noncommercial") is not None
-    assert _citation_excerpt(text, "restricted") is None
-    assert _citation_excerpt(text, "unknown") is None
+    for blocked in ("restricted", "unknown", "aggregate", "", None):
+        assert _citation_excerpt(text, blocked) is None
 
 
 def test_citation_excerpt_truncates_long_passages() -> None:
@@ -27,34 +33,75 @@ def test_citation_excerpt_truncates_long_passages() -> None:
     assert excerpt.endswith("...")
 
 
-def test_retrieved_item_and_citation_model_carry_doi_and_source_ref() -> None:
-    item = RetrievedItem(
-        kind="chunk",
-        id="c1",
-        score=0.9,
-        layers=["dense"],
-        title="Catalysis Review",
-        content="Body text",
-        doi="10.1000/test",
-        source_ref="https://doi.org/10.1000/test",
-    )
-    assert item.doi == "10.1000/test"
-    assert item.source_ref == "https://doi.org/10.1000/test"
+def test_public_source_ref_suppresses_local_filesystem_paths() -> None:
+    assert _public_source_ref("https://doi.org/10.1000/test") == "https://doi.org/10.1000/test"
+    assert _public_source_ref("http://example.org/report.pdf") == "http://example.org/report.pdf"
+    assert _public_source_ref("/var/data/raw/private.pdf") is None
+    assert _public_source_ref("data/raw/local.pdf") is None
+    assert _public_source_ref(None) is None
 
-    model = CitationModel(
-        index=1,
-        kind="chunk",
-        title="Catalysis Review",
-        citation="Author (2025).",
-        license_class="public",
-        document_id="d1",
-        chunk_id="c1",
-        section_path="Intro",
-        cited=True,
-        excerpt="Body text",
-        doi="10.1000/test",
-        source_ref="https://doi.org/10.1000/test",
+
+class _StubRetriever:
+    def __init__(self, items: list[RetrievedItem]) -> None:
+        self.items = items
+        self.domain = load_domain(Settings().domain_dir)
+
+    async def retrieve(self, query: str, **kwargs: Any) -> RetrievalResult:
+        return RetrievalResult(items=self.items, traces=[], profile="deep")
+
+
+class _StubLLM:
+    def describe(self) -> str:
+        return "stub-model"
+
+    async def stream(self, prompt: str, *, max_tokens: int = 2048) -> AsyncIterator[str]:
+        yield "Supported by [1] and [2]."
+
+
+@pytest.mark.asyncio
+async def test_answer_engine_emits_gated_excerpt_doi_and_url_only_source_ref() -> None:
+    items = [
+        RetrievedItem(
+            kind="chunk",
+            id="c1",
+            score=0.9,
+            layers=["dense"],
+            title="Open Study",
+            content="Public experimental measurement of 42%.",
+            document_id="d1",
+            citation="Author A (2025).",
+            license_class="public",
+            doi="10.1000/open",
+            source_ref="https://doi.org/10.1000/open",
+        ),
+        RetrievedItem(
+            kind="chunk",
+            id="c2",
+            score=0.8,
+            layers=["dense"],
+            title="Paywalled Study",
+            content="Restricted passage that must not appear in excerpt.",
+            document_id="d2",
+            citation="Author B (2024).",
+            license_class="restricted",
+            doi="10.1000/closed",
+            source_ref="/srv/corpus/raw/paywalled.pdf",
+        ),
+    ]
+    engine = AnswerEngine(
+        settings=Settings(),
+        retriever=_StubRetriever(items),  # type: ignore[arg-type]
+        llm=_StubLLM(),  # type: ignore[arg-type]
     )
-    assert model.excerpt == "Body text"
-    assert model.doi == "10.1000/test"
-    assert model.source_ref == "https://doi.org/10.1000/test"
+    events = [e async for e in engine.answer_stream("test question", include_compression=False)]
+    cit_event = next(e for e in events if e.type == "citations")
+    citations = cit_event.data["citations"]
+    assert len(citations) == 2
+
+    assert citations[0]["doi"] == "10.1000/open"
+    assert citations[0]["source_ref"] == "https://doi.org/10.1000/open"
+    assert citations[0]["excerpt"] == "Public experimental measurement of 42%."
+
+    assert citations[1]["doi"] == "10.1000/closed"
+    assert citations[1]["source_ref"] is None
+    assert citations[1]["excerpt"] is None

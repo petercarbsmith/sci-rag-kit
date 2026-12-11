@@ -34,10 +34,18 @@ from .compress import SnippetCompressor
 log = structlog.get_logger(__name__)
 
 _CITATION_RE = re.compile(r"\[(\d+)\]")
-_EXCERPT_ALLOWED_LICENSES = frozenset(
-    {"public", "open_commercial", "open_noncommercial", "aggregate"}
-)
+_EXCERPT_ALLOWED_LICENSES = frozenset({"public", "open_commercial", "open_noncommercial"})
 _DEFAULT_EXCERPT_CHARS = 360
+
+
+def _public_source_ref(source_ref: str | None) -> str | None:
+    """Return ``source_ref`` only when it is an HTTP(S) URL, never a local filesystem path."""
+    if not source_ref:
+        return None
+    cleaned = source_ref.strip()
+    if cleaned.lower().startswith(("http://", "https://")):
+        return cleaned
+    return None
 
 
 def _citation_excerpt(
@@ -321,7 +329,7 @@ class AnswerEngine:
                 section_path=item.section_path,
                 excerpt=_citation_excerpt(item.content, item.license_class),
                 doi=item.doi,
-                source_ref=item.source_ref,
+                source_ref=_public_source_ref(item.source_ref),
             )
             for i, item in enumerate(prompt_retrieval.items, start=1)
         ]
