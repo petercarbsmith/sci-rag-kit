@@ -82,7 +82,7 @@ class ThemeConfig(BaseModel):
 
 class ThemesFile(BaseModel):
     domain_name: str
-    geo_scope: str
+    geo_scope: str = ""
     year_min: int = Field(default=2015, ge=1900, le=2100)
     year_max: int = Field(default=2026, ge=1900, le=2100)
     exclude_doi_prefixes: list[str] = Field(default_factory=list)
@@ -93,13 +93,18 @@ class ThemesFile(BaseModel):
     def _normalize_prefixes(cls, value: list[str]) -> list[str]:
         return [norm for item in value if (norm := normalize_doi_prefix(item))]
 
-    @field_validator("domain_name", "geo_scope")
+    @field_validator("domain_name")
     @classmethod
     def _validate_non_blank(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("field must not be blank")
         return cleaned
+
+    @field_validator("geo_scope")
+    @classmethod
+    def _strip_geo_scope(cls, value: str) -> str:
+        return value.strip()
 
     @field_validator("themes")
     @classmethod
@@ -138,15 +143,17 @@ def save_themes(themes: ThemesFile, path: Path, *, header: str | None = None) ->
 
 
 def build_screening_criteria(theme: ThemeConfig, themes_file: ThemesFile) -> str:
-    """Build explicit screening criteria folding in theme scope, geography, and year window."""
-    geo = theme.geo_scope or themes_file.geo_scope
-    return (
-        f"Theme: {theme.name} ({theme.id})\n"
-        f"Geographic scope: {geo}\n"
+    """Build explicit screening criteria folding in theme scope, optional geography, and year window."""
+    geo = (theme.geo_scope or themes_file.geo_scope).strip()
+    lines = [f"Theme: {theme.name} ({theme.id})"]
+    if geo:
+        lines.append(f"Geographic scope: {geo}")
+    lines.append(
         f"Default publication window: {themes_file.year_min}-{themes_file.year_max} "
-        "(allow foundational methods outside this window only if explicitly relevant).\n"
-        f"Criteria: {theme.criteria.strip()}"
+        "(allow foundational methods outside this window only if explicitly relevant)."
     )
+    lines.append(f"Criteria: {theme.criteria.strip()}")
+    return "\n".join(lines)
 
 
 def _unwrap_passages(passages: Any) -> Sequence[Any]:
@@ -175,9 +182,9 @@ def render_themes_prompt(
         "Return ONLY valid JSON matching this schema:\n"
         "{\n"
         '  "domain_name": "string",\n'
-        '  "geo_scope": "string",\n'
-        '  "year_min": 2015,\n'
-        '  "year_max": 2026,\n'
+        '  "geo_scope": "optional geographic scope or empty string",\n'
+        '  "year_min": 2010,\n'
+        '  "year_max": 2025,\n'
         '  "themes": [\n'
         "    {\n"
         '      "id": "snake_case_id",\n'

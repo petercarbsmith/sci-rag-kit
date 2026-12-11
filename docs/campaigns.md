@@ -217,7 +217,7 @@ uv run sci-rag campaign plan --themes-file domain/themes.yaml --mailto you@examp
 Screen a theme campaign using its geography-scoped criteria, then check per-theme and deduplicated global page counts against Phase 1 budgets:
 
 ```bash
-uv run sci-rag campaign screen --name feedstock_supply --themes-file domain/themes.yaml
+uv run sci-rag campaign screen --name theme_a --themes-file domain/themes.yaml
 uv run sci-rag campaign coverage --themes-file domain/themes.yaml
 ```
 
@@ -226,13 +226,13 @@ uv run sci-rag campaign coverage --themes-file domain/themes.yaml
 Export included works that lack a downloaded open-access PDF to `needs_access.md` (and optionally `needs_access.bib`):
 
 ```bash
-uv run sci-rag campaign needs-access --name feedstock_supply --bib
+uv run sci-rag campaign needs-access --name theme_a --bib
 ```
 
-Place PDFs acquired through institutional access in `data/campaigns/feedstock_supply/restricted/` using the expected filenames listed in `needs_access.md`, then verify and manifest them with `license_class: "restricted"`:
+Place PDFs acquired through institutional access in `data/campaigns/theme_a/restricted/` using the expected filenames listed in `needs_access.md`, then verify and manifest them with `license_class: "restricted"`:
 
 ```bash
-uv run sci-rag campaign needs-access --name feedstock_supply --intake
+uv run sci-rag campaign needs-access --name theme_a --intake
 ```
 
 Alternatively, drop arbitrarily named publisher PDFs into a single inbox folder (for example, `data/campaigns/inbox/`) and let `--inbox` auto-match them across themes by embedded DOI or title, rename each copy cleanly as `<year>_<first_author_surname>_<short_title_slug>_<hash6>.pdf`, place it in each matching campaign's `restricted/` folder, and rebuild the affected manifests with `license_class: "restricted"`:
@@ -252,7 +252,7 @@ For agency reports and regulatory filings without DOIs, write a JSONL file (one 
 ```bash
 uv run sci-rag campaign grey-lit \
   --file grey-lit.jsonl \
-  --name policy_markets_infra \
+  --name theme_b \
   --fetch \
   --mailto you@example.org
 ```
